@@ -141,7 +141,13 @@ public class ModRegistry {
         return installedMods;
     }
 
-    private boolean isModInstalled(Path mod) {
+    /**
+     * Checks whether a mod is registered as installed for the current game.
+     *
+     * @param mod the path to the mod directory
+     * @return {@code true} if the mod is installed, {@code false} otherwise
+     */
+    public boolean isModInstalled(Path mod) {
         return installedMods.stream().anyMatch(m -> m.equals(String.valueOf(mod.getFileName())));
     }
 }

@@ -4,9 +4,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.List;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -54,6 +60,31 @@ class ManagerTest {
     private void uninstall(Path mod) throws IOException {
         new Manager(gameRoot, mod, backupRoot, recordPath).uninstallMod(mod);
     }
+
+    private void deleteModDirectory(Path mod) throws IOException {
+        List<Path> paths;
+
+        try (Stream<Path> stream = Files.walk(mod)) {
+            paths = stream.sorted(Comparator.reverseOrder()).toList();
+        }
+
+        for (Path path : paths) {
+            Files.delete(path);
+        }
+    }
+
+    private void uninstallWithChoice(Path mod, String choice) throws IOException {
+        InputStream originalInput = System.in;
+
+        try {
+            System.setIn(new ByteArrayInputStream(
+                    (choice + System.lineSeparator()).getBytes(StandardCharsets.UTF_8)));
+            uninstall(mod);
+        } finally {
+            System.setIn(originalInput);
+        }
+    }
+
 
     @Test
     void testUninstallOlderModPreservesNewerMod() throws IOException {
@@ -178,4 +209,100 @@ class ManagerTest {
 
         assertFalse(Files.exists(gameRoot.resolve(newFile)));
     }
+
+
+    @Test
+    void testCancelUninstallationWithMissingMod() throws IOException {
+        Path modA = createMod("Mod A", "A");
+        Path modB = createMod("Mod B", "B");
+
+        install(modA);
+        install(modB);
+
+        deleteModDirectory(modB);
+        uninstallWithChoice(modA, "2");
+
+        assertEquals("B", Files.readString(gameRoot.resolve(relativePath)));
+        assertTrue(Files.readAllLines(recordPath).contains("Mod A"));
+        assertTrue(Files.readAllLines(recordPath).contains("Mod B"));
+    }
+
+    @Test
+    void testContinueWithMissingNewerMod() throws IOException {
+        Path modA = createMod("Mod A", "A");
+        Path modB = createMod("Mod B", "B");
+
+        install(modA);
+        install(modB);
+
+        deleteModDirectory(modB);
+        uninstallWithChoice(modA, "1");
+
+        assertEquals("B", Files.readString(gameRoot.resolve(relativePath)));
+        assertFalse(Files.readAllLines(recordPath).contains("Mod A"));
+    }
+
+    @Test
+    void testRestoreOlderModWhenIntermediateModIsMissing() throws IOException {
+        Path modA = createMod("Mod A", "A");
+        Path modB = createMod("Mod B", "B");
+        Path modC = createMod("Mod C", "C");
+
+        install(modA);
+        install(modB);
+        install(modC);
+
+        deleteModDirectory(modB);
+        uninstallWithChoice(modC, "1");
+
+        assertEquals("A", Files.readString(gameRoot.resolve(relativePath)));
+        assertFalse(Files.readAllLines(recordPath).contains("Mod C"));
+    }
+
+    @Test
+    void testUninstallMissingModRestoresOriginal() throws IOException {
+        Path modA = createMod("Mod A", "A");
+
+        install(modA);
+        deleteModDirectory(modA);
+
+        uninstallWithChoice(modA, "1");
+
+        assertEquals("ORIGINAL", Files.readString(gameRoot.resolve(relativePath)));
+        assertFalse(Files.readAllLines(recordPath).contains("Mod A"));
+    }
+
+    @Test
+    void testUninstallMissingModRestoresPreviousMod() throws IOException {
+        Path modA = createMod("Mod A", "A");
+        Path modB = createMod("Mod B", "B");
+
+        install(modA);
+        install(modB);
+
+        deleteModDirectory(modB);
+        uninstallWithChoice(modB, "1");
+
+        assertEquals("A", Files.readString(gameRoot.resolve(relativePath)));
+        assertTrue(Files.readAllLines(recordPath).contains("Mod A"));
+        assertFalse(Files.readAllLines(recordPath).contains("Mod B"));
+    }
+
+    @Test
+    void testUninstallMissingModDeletesNewFile() throws IOException {
+        Path modA = Files.createDirectories(modsDir.resolve("Mod A"));
+        Path newFile = Path.of("nativePC_MT", "new.arc");
+
+        Files.createDirectories(modA.resolve(newFile).getParent());
+        Files.writeString(modA.resolve(newFile), "NEW");
+
+        install(modA);
+        deleteModDirectory(modA);
+
+        uninstallWithChoice(modA, "1");
+
+        assertFalse(Files.exists(gameRoot.resolve(newFile)));
+        assertFalse(Files.readAllLines(recordPath).contains("Mod A"));
+    }
+
 }
